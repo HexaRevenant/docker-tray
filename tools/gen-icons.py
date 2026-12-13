@@ -52,6 +52,13 @@ TAIL = ((0, 12), (7, 19), (0, 19))
 # Supersample con el que se rasteriza antes de bajar a cada tamano.
 SUPERSAMPLE = 16
 
+# Compensacion optica. El canvas de la barra es cuadrado (16x16) pero el glifo
+# es 37x25 (1.5:1), asi que al topar el ancho quedan ~11 px de alto contra los
+# ~16 de los indicadores vecinos: se ve chico aunque no sobre padding. En los
+# tamanos donde el ojo no distingue la deformacion se estira un poco el alto;
+# de 24 px para arriba el glifo mantiene su proporcion real.
+OPTICAL_STRETCH = {16: 1.25, 22: 1.12}
+
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "icons" / "hicolor"
 MASTER = ROOT / "icons" / "docker-tray.png"  # render de referencia a 48 px
@@ -85,7 +92,8 @@ def draw_glyph(scale: float) -> Image.Image:
 def render(size: int) -> Image.Image:
     """Glifo a `size` px de ancho, centrado en un canvas cuadrado de `size` px."""
     content_width = size
-    content_height = max(1, round(size * GLYPH_HEIGHT / GLYPH_WIDTH))
+    stretch = OPTICAL_STRETCH.get(size, 1.0)
+    content_height = max(1, round(size * GLYPH_HEIGHT / GLYPH_WIDTH * stretch))
 
     high = draw_glyph(SUPERSAMPLE * content_width / GLYPH_WIDTH)
     glyph = high.resize((content_width, content_height), Image.LANCZOS)
