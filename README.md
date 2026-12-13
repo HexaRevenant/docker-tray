@@ -13,6 +13,14 @@ dentro de `gnome-shell` y se reinicia sin cerrar sesión.
   nombre (lo que corre primero).
 - Dentro de cada submenú: Iniciar / Detener / Reiniciar (deshabilitados según el
   estado) y abajo estado, proyecto de compose, `Status` e imagen.
+- `Autoiniciar con la sesión`: checkmark que activa o desactiva la unidad de systemd
+  de usuario `docker-tray.service`, o sea que la app vuelva a arrancar sola al
+  iniciar sesión. Es el equivalente a `systemctl --user enable|disable
+  docker-tray.service`: `enable` no arranca nada ahora (el proceso ya está
+  corriendo), sólo deja preparado el próximo inicio. El clic no marca el
+  checkmark: corre `systemctl` y el tilde se mueve en el refresco siguiente
+  (≤5 s), cuando se lee el estado real. Si el comando falla, el checkmark queda
+  como estaba y el error va al journal.
 - `Actualizar` al pie. Además refresca solo cada 5 s.
 
 | Glifo | Estado |
@@ -48,7 +56,7 @@ journalctl --user -u docker-tray -f
 ## Tests
 
 ```bash
-cargo test          # 9 tests de la lógica pura (parseo, orden, estados, binario)
+cargo test          # 14 tests de la lógica pura (parseo, orden, estados, binario, autostart, firma)
 ```
 
 ## Diseño
@@ -58,6 +66,9 @@ cargo test          # 9 tests de la lógica pura (parseo, orden, estados, binari
   estados, ordena y resuelve el binario (`/usr/bin/docker`,
   `/usr/local/bin/docker`, linuxbrew). Sin tray ni DBus → testeable sin sesión.
 - `src/main.rs`: `Tray` de `ksni` + refresco cada 5 s.
+- `src/autostart.rs`: estado de arranque con la sesión contra `systemctl --user
+  enable|disable docker-tray.service`; el parseo de `is-enabled` es puro y se
+  testea sin systemd.
 - `tools/gen-icons.py`: genera `icons/hicolor/` (16/22/24/32/48/64 px) a partir de
   la geometría del glifo. Se edita ahí, no en los PNG.
 - Ejecución con `Command` y argv, nunca con shell: un nombre de contenedor no

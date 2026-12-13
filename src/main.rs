@@ -13,6 +13,7 @@
 //! ids viejos y un clic en "Detener" caería en otro ítem. Por eso el refresco es
 //! sólo cuando cambia la firma del contenido.
 
+mod autostart;
 mod docker;
 
 use std::path::Path;
@@ -20,7 +21,7 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
-use ksni::menu::{MenuItem, StandardItem, SubMenu};
+use ksni::menu::{CheckmarkItem, MenuItem, StandardItem, SubMenu};
 use ksni::{ToolTip, Tray, TrayService};
 
 use docker::{parse_list, resolve_docker_path_real, sort_containers, status_glyph, Container};
@@ -32,12 +33,14 @@ struct DockerTray {
     docker: Option<String>,
     containers: Vec<Container>,
     error: String,
+    autostart: bool,
 }
 
 /// Estado tal como se muestra en el menú.
 struct Snapshot {
     containers: Vec<Container>,
     error: String,
+    autostart: bool,
 }
 
 impl Snapshot {
@@ -45,7 +48,10 @@ impl Snapshot {
     /// El texto de estado se compara sin dígitos para no re-keyear los ids cada
     /// vez que Docker cambia "Up 1 minute" por "Up 2 minutes".
     fn signature(&self) -> String {
-        let mut signature = self.error.clone();
+        // El arranque con la sesión entra en la firma: si alguien lo apaga por
+        // fuera del tray (`systemctl --user disable docker-tray`), el menú se
+        // reconstruye solo en el próximo refresco.
+        let mut signature = format!("{}|{}", self.error, self.autostart);
         for c in &self.containers {
             signature.push_str(&format!(
                 "|{}:{}:{}:{}:{}",
@@ -83,20 +89,24 @@ fn run_docker(bin: &str, args: &[&str]) -> Result<String, String> {
 }
 
 fn poll() -> Snapshot {
+    let autostart = autostart::is_enabled();
     let Some(bin) = docker_bin() else {
         return Snapshot {
             containers: Vec::new(),
             error: "no se encontro el binario docker".into(),
+            autostart,
         };
     };
     match run_docker(&bin, &["ps", "-a", "--format", "{{json .}}"]) {
         Ok(stdout) => Snapshot {
             containers: sort_containers(parse_list(&stdout)),
             error: String::new(),
+            autostart,
         },
         Err(error) => Snapshot {
             containers: Vec::new(),
             error,
+            autostart,
         },
     }
 }
@@ -107,12 +117,14 @@ impl DockerTray {
             docker,
             containers: snapshot.containers,
             error: snapshot.error,
+            autostart: snapshot.autostart,
         }
     }
 
     fn apply(&mut self, snapshot: Snapshot) {
         self.containers = snapshot.containers;
         self.error = snapshot.error;
+        self.autostart = snapshot.autostart;
     }
 
     /// `docker start` de una VM tarda segundos: si corriera en el hilo del DBus
@@ -126,6 +138,24 @@ impl DockerTray {
         thread::spawn(move || {
             let out = Command::new(docker).arg(verb).arg(&name).output();
             eprintln!("resultado: {verb} {name} -> {:?}", out.map(|o| o.status.success()));
+        });
+    }
+
+    /// El `systemctl` va aparte: bloquear el hilo del DBus congelaría el menú.
+    /// No se toca `autostart` acá. Marcarlo optimista obligaría a reconstruir el
+    /// menú para corregirlo si el comando falla, y una reconstrucción sin cambio
+    /// de contenido re-keyea los ids del DBusMenu: un clic con el menú abierto
+    /// caería en otro contenedor. El checkmark se mueve solo cuando el próximo
+    /// refresco lee el estado real, que ya forma parte de la firma.
+    fn toggle_autostart(&mut self) {
+        let on = !self.autostart;
+        let verb = if on { "enable" } else { "disable" };
+        eprintln!("accion: autostart {verb}");
+        thread::spawn(move || {
+            eprintln!(
+                "resultado: autostart {verb} -> {:?}",
+                autostart::set_enabled(on)
+            );
         });
     }
 
@@ -227,6 +257,12 @@ impl Tray for DockerTray {
         }
 
         menu.push(MenuItem::Separator);
+        menu.push(MenuItem::Checkmark(CheckmarkItem {
+            label: "Autoiniciar con la sesión".into(),
+            checked: self.autostart,
+            activate: Box::new(|tray: &mut DockerTray| tray.toggle_autostart()),
+            ..Default::default()
+        }));
         menu.push(MenuItem::Standard(StandardItem {
             label: "Actualizar".into(),
             activate: Box::new(|tray: &mut DockerTray| tray.apply(poll())),
@@ -249,7 +285,6 @@ fn icon_installed() -> bool {
 fn main() {
     let initial = poll();
     let mut signature = initial.signature();
-
     let service = TrayService::new(DockerTray::new(docker_bin(), initial));
     let handle = service.handle();
     service.spawn();
@@ -263,5 +298,26 @@ fn main() {
         }
         signature = fresh_signature;
         handle.update(|tray: &mut DockerTray| tray.apply(fresh));
+    }
+}
+
+// Los tests de acá cubren sólo la firma: es lo que decide si el menú se
+// reconstruye y re-keyea los ids del DBusMenu, la trampa documentada arriba.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot(autostart: bool) -> Snapshot {
+        Snapshot {
+            containers: Vec::new(),
+            error: String::new(),
+            autostart,
+        }
+    }
+
+    #[test]
+    fn la_firma_distingue_el_arranque_con_la_sesion() {
+        assert_ne!(snapshot(true).signature(), snapshot(false).signature());
+        assert_eq!(snapshot(true).signature(), snapshot(true).signature());
     }
 }
