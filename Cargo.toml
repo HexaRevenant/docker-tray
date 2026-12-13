@@ -1,0 +1,9 @@
+[package]
+name = "docker-tray"
+version = "0.1.0"
+edition = "2021"
+description = "Contenedores de Docker en la barra superior de GNOME (StatusNotifierItem)"
+
+[dependencies]
+ksni = "0.2"
+serde_json = "1"

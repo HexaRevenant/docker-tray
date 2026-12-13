@@ -1,0 +1,17 @@
+[Unit]
+Description=docker-tray — contenedores de Docker en la barra de GNOME
+Documentation=file:///home/hexa/datos/Git/equipo/docker-tray/README.md
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/docker-tray
+Restart=on-failure
+RestartSec=5
+# Sólo tiene sentido con una sesión gráfica: fuera de ella no hay barra ni
+# watcher de StatusNotifierItem.
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%U/bus
+
+[Install]
+WantedBy=graphical-session.target
